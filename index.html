@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Araç Kontrolü</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:var(--tg-theme-bg-color,#f3f2ef);
+  --card:var(--tg-theme-secondary-bg-color,#fff);
+  --text:var(--tg-theme-text-color,#1b1b1b);
+  --hint:var(--tg-theme-hint-color,#767676);
+  --accent:#c8321e;
+  --ok:#2e8b57;
+  --line:rgba(128,128,128,.25);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:90px}
+header{position:sticky;top:0;background:var(--bg);padding:12px 14px 8px;z-index:5;border-bottom:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:8px}
+h1{font-size:18px;margin:0;flex:1}
+.icon{border:0;background:var(--card);color:var(--text);border-radius:10px;padding:8px 12px;font-size:15px}
+.icon.on{background:var(--accent);color:#fff}
+.bar{height:8px;background:var(--line);border-radius:4px;margin:10px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--ok);transition:width .25s}
+.sum{font-size:13px;color:var(--hint)}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:none;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:18px;padding:6px 12px;font-size:14px}
+.tab.sel{background:var(--text);color:var(--bg);border-color:var(--text)}
+.tab.done{border-color:var(--ok)}
+.tab.miss.sel{background:var(--accent);border-color:var(--accent);color:#fff}
+main{padding:10px 14px}
+.item{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:12px;padding:14px;margin-bottom:8px;width:100%;border:0;color:var(--text);text-align:left;font-size:16px}
+.box{flex:none;width:26px;height:26px;border:2px solid var(--hint);border-radius:7px;display:grid;place-items:center;color:#fff;font-size:17px}
+.item.chk .box{background:var(--ok);border-color:var(--ok)}
+.item.chk .nm{color:var(--hint);text-decoration:line-through}
+.nm{flex:1}
+.qty{font-size:14px;color:var(--hint);white-space:nowrap}
+.del{border:0;background:none;color:var(--accent);font-size:20px;padding:0 4px}
+.grp{font-weight:600;margin:14px 0 6px}
+.grp small{color:var(--hint);font-weight:400}
+.empty{color:var(--hint);text-align:center;padding:40px 10px}
+.edit{background:var(--card);border-radius:12px;padding:12px;margin:12px 0}
+.edit h3{margin:0 0 8px;font-size:15px}
+input,textarea{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px}
+textarea{min-height:110px}
+.btn{border:0;border-radius:12px;padding:12px 16px;font-size:16px;background:var(--accent);color:#fff;width:100%}
+.btn.alt{background:var(--card);color:var(--text);border:1px solid var(--line)}
+.btn+.btn{margin-top:8px}
+.ok{background:var(--ok)}
+footer{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1 id="title">Araç Kontrolü</h1>
+    <button class="icon" id="editBtn">Düzenle</button>
+  </div>
+  <div class="bar"><i id="prog"></i></div>
+  <div class="sum" id="sum"></div>
+  <div class="tabs" id="tabs"></div>
+</header>
+<main id="main"></main>
+<footer><button class="btn alt" id="reset">Yeni kontrol başlat</button></footer>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const inTg = !!(tg && tg.CloudStorage && tg.initData);
+
+/* ---------- Depolama: Telegram CloudStorage (yoksa tarayıcı) ---------- */
+const store = {
+  get(k){ return new Promise(r=>{
+    if(inTg) tg.CloudStorage.getItem(k,(e,v)=>r(e?null:v||null));
+    else { try{r(localStorage.getItem(k))}catch(e){r(null)} } }); },
+  set(k,v){ return new Promise(r=>{
+    if(inTg) tg.CloudStorage.setItem(k,v,()=>r());
+    else { try{localStorage.setItem(k,v)}catch(e){} r(); } }); },
+  del(k){ return new Promise(r=>{
+    if(inTg) tg.CloudStorage.removeItem(k,()=>r());
+    else { try{localStorage.removeItem(k)}catch(e){} r(); } }); }
+};
+
+/* ---------- Durum ---------- */
+let comps = [];      // [{id,name,items:[{id,name,qty}]}]
+let checks = {};     // {itemId:1}
+let sel = 'all';     // bölme id, 'all' veya 'miss'
+let editing = false;
+const uid = () => Math.random().toString(36).slice(2,8);
+
+async function load(){
+  try{
+    const idx = JSON.parse(await store.get('idx') || '[]');
+    for(const id of idx){
+      const c = await store.get('c_'+id);
+      if(c) comps.push(JSON.parse(c));
+    }
+    checks = JSON.parse(await store.get('chk') || '{}');
+  }catch(e){ comps=[]; checks={}; }
+  render();
+}
+async function saveComp(c){
+  const s = JSON.stringify(c);
+  if(s.length > 3900){ alert('Bu bölmede çok fazla malzeme var. Lütfen iki bölmeye ayırın.'); return false; }
+  await store.set('c_'+c.id, s); return true;
+}
+const saveIdx = () => store.set('idx', JSON.stringify(comps.map(c=>c.id)));
+const saveChecks = () => store.set('chk', JSON.stringify(checks));
+
+/* ---------- Yardımcılar ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const haptic = t => { try{ tg.HapticFeedback.impactOccurred(t||'light'); }catch(e){} };
+const all = () => comps.flatMap(c=>c.items.map(i=>({...i,comp:c})));
+const missing = () => all().filter(i=>!checks[i.id]);
+function ask(msg, yes){
+  if(tg && tg.showConfirm) tg.showConfirm(msg, ok=>{ if(ok) yes(); });
+  else if(confirm(msg)) yes();
+}
+
+/* ---------- Çizim ---------- */
+function render(){
+  const total = all().length, done = total - missing().length;
+  $('prog').style.width = total ? (done/total*100)+'%' : '0';
+  $('sum').textContent = !total ? 'Henüz malzeme yok' :
+    (done===total ? 'Tamam, eksik yok' : `${done}/${total} kontrol edildi, ${total-done} eksik`);
+  $('editBtn').className = 'icon' + (editing?' on':'');
+  $('editBtn').textContent = editing ? 'Bitti' : 'Düzenle';
+  $('reset').style.display = editing ? 'none' : '';
+
+  // sekmeler
+  let t = `<button class="tab ${sel==='all'?'sel':''}" data-s="all">Tümü</button>`;
+  t += `<button class="tab miss ${sel==='miss'?'sel':''}" data-s="miss">Eksikler (${total-done})</button>`;
+  comps.forEach(c=>{
+    const left = c.items.filter(i=>!checks[i.id]).length;
+    const cls = c.items.length && !left ? 'done' : '';
+    t += `<button class="tab ${cls} ${sel===c.id?'sel':''}" data-s="${c.id}">${esc(c.name)} ${c.items.length?`(${c.items.length-left}/${c.items.length})`:''}</button>`;
+  });
+  $('tabs').innerHTML = t;
+
+  const m = $('main'); let h = '';
+  if(!comps.length){
+    h = `<div class="empty">Henüz bölme yok.<br>Üstten <b>Düzenle</b>'ye basıp ilk bölmeyi ekleyin (ör. Sol Arka Dolap).</div>`;
+  } else if(sel==='miss'){
+    const by = {};
+    missing().forEach(i=>(by[i.comp.id]=by[i.comp.id]||{c:i.comp,l:[]}).l.push(i));
+    const g = Object.values(by);
+    if(!g.length) h = `<div class="empty">Eksik yok.</div>`;
+    g.forEach(x=>{ h += `<div class="grp">${esc(x.c.name)}</div>` + x.l.map(rowHtml).join(''); });
+    if(g.length) h += `<button class="btn" id="share" style="margin-top:10px">Eksik listesini paylaş</button>`;
+  } else {
+    const list = sel==='all' ? comps : comps.filter(c=>c.id===sel);
+    list.forEach(c=>{
+      if(sel==='all') h += `<div class="grp">${esc(c.name)}${editing?` <button class="del" data-delc="${c.id}">Bölmeyi sil</button>`:''}</div>`;
+      else if(editing) h += `<div class="grp">${esc(c.name)} <button class="del" data-delc="${c.id}">Bölmeyi sil</button></div>`;
+      h += c.items.map(rowHtml).join('') || `<div class="empty">Bu bölme boş.</div>`;
+      if(editing) h += addForm(c.id);
+    });
+  }
+  if(editing) h += `<div class="edit"><h3>Yeni bölme</h3><input id="newc" placeholder="Bölme adı (ör. Pompa Odası)"><button class="btn alt" id="addc">Bölme ekle</button></div>`;
+  m.innerHTML = h;
+}
+function rowHtml(i){
+  const q = i.qty>1 ? `<span class="qty">${i.qty} adet</span>` : '';
+  if(editing) return `<div class="item"><span class="nm">${esc(i.name)}</span>${q}<button class="del" data-deli="${i.id}">✕</button></div>`;
+  const c = checks[i.id];
+  return `<button class="item ${c?'chk':''}" data-i="${i.id}"><span class="box">${c?'✓':''}</span><span class="nm">${esc(i.name)}</span>${q}</button>`;
+}
+function addForm(cid){
+  return `<div class="edit"><h3>Malzeme ekle</h3>
+  <textarea id="bulk_${cid}" placeholder="Her satıra bir malzeme.&#10;Adet için virgül kullanın:&#10;Hortum 25mm, 4&#10;Balta"></textarea>
+  <button class="btn alt" data-addi="${cid}">Ekle</button></div>`;
+}
+
+/* ---------- Olaylar ---------- */
+document.addEventListener('click', async e=>{
+  const b = e.target.closest('button'); if(!b) return;
+  if(b.dataset.s){ sel=b.dataset.s; render(); window.scrollTo(0,0); return; }
+  if(b.dataset.i){
+    const id=b.dataset.i;
+    if(checks[id]) delete checks[id]; else checks[id]=1;
+    haptic(); render(); saveChecks(); return;
+  }
+  if(b.id==='editBtn'){ editing=!editing; if(sel==='miss') sel='all'; render(); return; }
+  if(b.id==='addc'){
+    const n=$('newc').value.trim(); if(!n) return;
+    const c={id:uid(),name:n,items:[]}; comps.push(c); sel=c.id;
+    await saveComp(c); await saveIdx(); render(); return;
+  }
+  if(b.dataset.addi){
+    const c=comps.find(x=>x.id===b.dataset.addi);
+    const lines=$('bulk_'+c.id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+    const backup=c.items.slice();
+    lines.forEach(l=>{
+      let name=l, qty=1;
+      const m=l.match(/^(.*),\s*(\d+)\s*$/);
+      if(m){ name=m[1].trim(); qty=+m[2]; }
+      c.items.push({id:uid(),name,qty});
+    });
+    if(!(await saveComp(c))) c.items=backup;
+    render(); return;
+  }
+  if(b.dataset.deli){
+    const id=b.dataset.deli;
+    comps.forEach(c=>c.items=c.items.filter(i=>i.id!==id));
+    delete checks[id];
+    for(const c of comps) await saveComp(c);
+    await saveChecks(); render(); return;
+  }
+  if(b.dataset.delc){
+    const c=comps.find(x=>x.id===b.dataset.delc);
+    ask(`"${c.name}" bölmesi ve içindeki malzemeler silinsin mi?`, async()=>{
+      c.items.forEach(i=>delete checks[i.id]);
+      comps=comps.filter(x=>x!==c); sel='all';
+      await store.del('c_'+c.id); await saveIdx(); await saveChecks(); render();
+    });
+    return;
+  }
+  if(b.id==='reset'){
+    ask('Tüm tikler temizlensin ve yeni kontrol başlasın mı?', async()=>{
+      checks={}; await saveChecks(); render();
+    });
+    return;
+  }
+  if(b.id==='share'){
+    const by={}; missing().forEach(i=>(by[i.comp.name]=by[i.comp.name]||[]).push(i));
+    const d=new Date().toLocaleDateString('tr-TR');
+    let t=`Araç kontrolü ${d}\nEksikler:\n`;
+    Object.entries(by).forEach(([n,l])=>{ t+=`\n${n}\n`+l.map(i=>`- ${i.name}${i.qty>1?' ('+i.qty+' adet)':''}`).join('\n')+'\n'; });
+    const url='https://t.me/share/url?url=%20&text='+encodeURIComponent(t);
+    if(tg && tg.openTelegramLink) tg.openTelegramLink(url); else window.open(url,'_blank');
+  }
+});
+
+load();
+</script>
+</body>
+</html>
