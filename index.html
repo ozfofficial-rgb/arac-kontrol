@@ -91,8 +91,30 @@ let sel = 'all';     // bölme id, 'all' veya 'miss'
 let editing = false;
 const uid = () => Math.random().toString(36).slice(2,8);
 
+/* İlk açılışta yüklenen liste (01 DMV 37, 3.09.2026) */
+const SEED = {
+ "Araç İçi": "El feneri,1|Ayaklı fener,1|Karabina,3|Makara,1|Sekizli demiri,1|Kask,3|Yanmaz eldiven,1|Kayvan kurtarma eldiveni,1|Emniyet kemeri,1|Boyunluk,1|THSC,2|THSC yedek tüp,2|Gaz maskesi,4",
+ "Sağ Ön Göz": "Kazma,2|Yılan yakalama aparatı,1|Avuç taşlama,1|Alet çantası,1|Ayırıcı-kesici,1|Ram,1|Motorlu testere,2|Balyoz,1|Çekiç,1|Demir kesme makası,1|Manila,1|Balta,3|İp,1|Atlama çadırı,2|Emniyet kemeri,1|63'lük hortum,1",
+ "Sağ Arka Göz": "Köpük bidonu,3|110'luk dolum hortumu,1|Fikrasyon,1|Turbo lans,1|Düşürücü,6|İp merdiven,1",
+ "Sol Arka Göz": "110'luk hortum,1|85'lik hortum,7|63'lük hortum,4|Turbo lans,1|Düşürücü,7|Köpük bidon,2|Köpük lansı,1|110'luk düz lans,1|110'luk musluklu düz lans,1|85'lik düz lans,1|Rekor anahtarı,4|Hidrant anahtarı,1|Takoz,7",
+ "Araç Üzeri": "Seyyar merdiven,1|Halat,1|Battaniye,1|Can yeleği,2|Duba,2|Balta,1|Kanca,3|Çelik halat,2|Branda,1|Kürek,1|Tırmık,1|Dirgen,1|Alıcı hortum,2|Demir kesme makası,1|Manila,1|110'luk düz lans,1|Kazma,3|Alıcı hortum başlığı,1",
+ "Sol Ön Göz": "Sedye,1|Battaniye,1|Takoz,2|63'lük hortum,2|KKT,2|CO₂,1|Ceset torbası,5|Çekiç,1|Can simidi,2|Emniyet şeridi,1|Halat,4|Yangın battaniyesi,1|Uzatma kablosu,1|Kar zinciri,2|Atel seti,1"
+};
+async function seedIfFirstRun(){
+  if(await store.get('seeded')) return;
+  if(JSON.parse(await store.get('idx') || '[]').length){ await store.set('seeded','1'); return; }
+  const made = Object.entries(SEED).map(([name,s])=>({
+    id: uid(), name,
+    items: s.split('|').map(p=>{ const k=p.lastIndexOf(','); return {id:uid(), name:p.slice(0,k), qty:+p.slice(k+1)}; })
+  }));
+  for(const c of made) await store.set('c_'+c.id, JSON.stringify(c));
+  await store.set('idx', JSON.stringify(made.map(c=>c.id)));
+  await store.set('seeded','1');
+}
+
 async function load(){
   try{
+    await seedIfFirstRun();
     const idx = JSON.parse(await store.get('idx') || '[]');
     for(const id of idx){
       const c = await store.get('c_'+id);
